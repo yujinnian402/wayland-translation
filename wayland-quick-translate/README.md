@@ -45,13 +45,33 @@ gnome-extensions enable quicktranslate@codex.local
 ```bash
 cd wayland-quick-translate
 ./setup-gnome-shortcut.sh '<Alt>z'
+./setup-gnome-shortcut-ocr.sh '<Alt><Shift>z'
 ```
 
 触发命令脚本是：
 
 `wayland-quick-translate/bin/quicktranslate-run.sh`
+`wayland-quick-translate/bin/quicktranslate-ocr.sh`
 
 默认会弹出可拖动窗口（支持置顶开关与复制译文），如果 GUI 启动失败才回退到系统通知。
+
+## 截图翻译（OCR）
+
+- 快捷键：建议 `<Alt><Shift>z`
+- 交互：按快捷键 -> 框选截图区域 -> OCR 提取英文 -> 复用同一翻译链路 -> 弹同款悬浮窗
+
+依赖：
+
+```bash
+sudo apt install gnome-screenshot tesseract-ocr tesseract-ocr-eng
+```
+
+可在 `.env` 调整：
+
+```bash
+OCR_LANG=eng
+OCR_PSM=6
+```
 
 ## 配置 DeepSeek（推荐）
 

@@ -22,6 +22,29 @@ DEEPSEEK_BASE_URL="${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1/chat/complet
 DEEPSEEK_MODEL="${DEEPSEEK_MODEL:-deepseek-chat}"
 DEEPSEEK_TIMEOUT_SECONDS="${DEEPSEEK_TIMEOUT_SECONDS:-30}"
 STATE_FILE="${STATE_FILE:-/tmp/quicktranslate-last-selection.txt}"
+FORCED_TEXT=""
+FORCED_TEXT_FILE=""
+BYPASS_STALE_CHECK=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --text)
+      FORCED_TEXT="${2:-}"
+      shift 2
+      ;;
+    --text-file)
+      FORCED_TEXT_FILE="${2:-}"
+      shift 2
+      ;;
+    --skip-stale-check)
+      BYPASS_STALE_CHECK=1
+      shift
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
 
 notify() {
   notify-send "Quick Translate" "$1"
@@ -205,9 +228,17 @@ get_text() {
   return 0
 }
 
-TEXT_RESULT="$(get_text)"
-SELECTED_SOURCE="${TEXT_RESULT%%$'\t'*}"
-SELECTED_TEXT="${TEXT_RESULT#*$'\t'}"
+if [[ -n "${FORCED_TEXT_FILE}" && -f "${FORCED_TEXT_FILE}" ]]; then
+  SELECTED_TEXT="$(cat "$FORCED_TEXT_FILE" 2>/dev/null || true)"
+  SELECTED_SOURCE="file"
+elif [[ -n "${FORCED_TEXT}" ]]; then
+  SELECTED_TEXT="$FORCED_TEXT"
+  SELECTED_SOURCE="arg"
+else
+  TEXT_RESULT="$(get_text)"
+  SELECTED_SOURCE="${TEXT_RESULT%%$'\t'*}"
+  SELECTED_TEXT="${TEXT_RESULT#*$'\t'}"
+fi
 SELECTED_TEXT="${SELECTED_TEXT//$'\r'/}"
 
 if [[ -z "${SELECTED_TEXT//[[:space:]]/}" ]]; then
@@ -219,7 +250,7 @@ LAST_TEXT=""
 if [[ -f "$STATE_FILE" ]]; then
   LAST_TEXT="$(cat "$STATE_FILE" 2>/dev/null || true)"
 fi
-if [[ "$SELECTED_TEXT" == "$LAST_TEXT" ]]; then
+if [[ "$BYPASS_STALE_CHECK" -eq 0 && "$SELECTED_TEXT" == "$LAST_TEXT" ]]; then
   notify "Selection seems unchanged. Some apps (like WeChat on Wayland) may not expose new selection. Try Ctrl+C then Alt+z."
   exit 0
 fi
