@@ -1,0 +1,8 @@
+{
+  "uuid": "quicktranslate@codex.local",
+  "name": "Wayland Quick Translate",
+  "description": "Select English text and press a global shortcut to translate to Chinese.",
+  "version": 3,
+  "shell-version": ["42", "43", "44", "45", "46", "47"],
+  "settings-schema": "org.gnome.shell.extensions.quicktranslate"
+}

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.quicktranslate" path="/org/gnome/shell/extensions/quicktranslate/">
+    <key name="translate-shortcut" type="as">
+      <default>["&lt;Super&gt;z"]</default>
+      <summary>Global shortcut to trigger translation</summary>
+      <description>Shortcut used to trigger translation for selected text.</description>
+    </key>
+    <key name="source-lang" type="s">
+      <default>'en'</default>
+      <summary>Source language</summary>
+      <description>Language code of text to translate from.</description>
+    </key>
+    <key name="target-lang" type="s">
+      <default>'zh-CN'</default>
+      <summary>Target language</summary>
+      <description>Language code of text to translate to.</description>
+    </key>
+    <key name="api-url" type="s">
+      <default>'https://api.mymemory.translated.net/get'</default>
+      <summary>Translation API endpoint</summary>
+      <description>HTTP endpoint used by the extension for translation requests.</description>
+    </key>
+    <key name="request-timeout-seconds" type="i">
+      <default>8</default>
+      <summary>HTTP timeout in seconds</summary>
+      <description>Timeout for API requests.</description>
+    </key>
+  </schema>
+</schemalist>
