@@ -25,6 +25,7 @@ STATE_FILE="${STATE_FILE:-/tmp/quicktranslate-last-selection.txt}"
 FORCED_TEXT=""
 FORCED_TEXT_FILE=""
 BYPASS_STALE_CHECK=0
+TRANSLATE_ONLY=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -38,6 +39,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-stale-check)
       BYPASS_STALE_CHECK=1
+      shift
+      ;;
+    --translate-only)
+      TRANSLATE_ONLY=1
       shift
       ;;
     *)
@@ -84,7 +89,10 @@ text, source_lang, target_lang, model = sys.argv[1:5]
 system_prompt = (
     "You are a professional translation engine. "
     "Translate accurately and naturally. "
-    "Output only the translated text with no explanations."
+    "Output only the translated text with no explanations. "
+    "Keep code identifiers, CLI flags, file paths, URLs, and variable names unchanged. "
+    "If OCR input contains obvious garbled symbols, ignore them and translate only meaningful text. "
+    "For normal prose, do not leave English words untranslated."
 )
 user_prompt = f"Translate from {source_lang} to {target_lang}:\n\n{text}"
 print(json.dumps({
@@ -278,6 +286,11 @@ fi
 if [[ -z "${TRANSLATED//[[:space:]]/}" ]]; then
   notify "Translation failed or empty result."
   exit 1
+fi
+
+if [[ "$TRANSLATE_ONLY" -eq 1 ]]; then
+  printf '%s\n' "$TRANSLATED"
+  exit 0
 fi
 
 printf '%s' "$SELECTED_TEXT" >"$STATE_FILE" 2>/dev/null || true

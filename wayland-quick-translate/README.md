@@ -45,7 +45,7 @@ gnome-extensions enable quicktranslate@codex.local
 ```bash
 cd wayland-quick-translate
 ./setup-gnome-shortcut.sh '<Alt>z'
-./setup-gnome-shortcut-ocr.sh '<Alt><Shift>z'
+./setup-gnome-shortcut-ocr.sh '<Alt>q'
 ```
 
 触发命令脚本是：
@@ -57,21 +57,95 @@ cd wayland-quick-translate
 
 ## 截图翻译（OCR）
 
-- 快捷键：建议 `<Alt><Shift>z`
-- 交互：按快捷键 -> 框选截图区域 -> OCR 提取英文 -> 复用同一翻译链路 -> 弹同款悬浮窗
+- 快捷键：例如 `<Alt>q`
+- 交互：按快捷键 -> 选择截图区域 -> OCR 检测英文框 -> 逐行翻译 -> 在原图对应位置覆盖中文 -> 弹窗左右展示原图与译图
 
 依赖：
 
 ```bash
-sudo apt install gnome-screenshot tesseract-ocr tesseract-ocr-eng
+sudo apt install gnome-screenshot tesseract-ocr tesseract-ocr-eng python3-pil
+# 可选（推荐质量）：PaddleOCR + OpenCV inpaint
+python3 -m pip install --upgrade paddleocr paddlepaddle opencv-python
 ```
 
 可在 `.env` 调整：
 
 ```bash
 OCR_LANG=eng
+OCR_BACKEND=auto
+OCR_PADDLE_LANG=en
+OCR_PADDLE_OCR_VERSION=PP-OCRv4
+OCR_PADDLE_MODEL_SOURCE=bos
 OCR_PSM=6
+OCR_SCALE=2
+OCR_CAPTURE_MODE=area
+OCR_OVERLAY_CONF_THRESHOLD=35
+OCR_OVERLAY_MIN_CHARS=2
+OCR_OVERLAY_PADDING=2
+OCR_IMAGE_CACHE_DIR=/tmp/quicktranslate-ocr-cache
+OCR_IMAGE_TTL_SECONDS=3600
+OCR_OVERLAY_MIN_BOX_WIDTH=24
+OCR_OVERLAY_MIN_BOX_HEIGHT=12
+OCR_OVERLAY_MIN_SEGMENT_CHARS=3
+OCR_OVERLAY_MAX_WORDS_PER_SEGMENT=6
+OCR_OVERLAY_DEDUPE_OVERLAP=0.72
+OCR_INPAINT_RADIUS=3
+OCR_PYTHON=/home/coco/codex-try/wayland-quick-translate/venv/bin/python
+OCR_MODEL_CACHE_DIR=/home/coco/codex-try/wayland-quick-translate/.ocr-model-cache
+OCR_PADDLE_DISABLE_SOURCE_CHECK=True
+OCR_PADDLE_CACHE_HOME=/home/coco/codex-try/wayland-quick-translate/.ocr-model-cache/paddlex
+OCR_RENDER_TIMEOUT_SECONDS=35
+OCR_LOG_FILE=/tmp/quicktranslate-ocr.log
+OCR_PADDLE_WARMUP_TIMEOUT_SECONDS=600
+OCR_DAEMON_ENABLED=true
+OCR_DAEMON_SOCKET=/tmp/quicktranslate-ocr-daemon.sock
+OCR_DAEMON_IDLE_SECONDS=900
+OCR_DAEMON_START_TIMEOUT_SECONDS=8
 ```
+
+- `OCR_CAPTURE_MODE=area`：传统框选截图（默认）
+- `OCR_CAPTURE_MODE=interactive`：GNOME 官方交互截图界面（通常背景变暗、选区高亮）
+- `OCR_BACKEND=auto|paddle|tesseract`：`auto` 优先 PaddleOCR，失败回退 tesseract
+- `OCR_PADDLE_LANG`：PaddleOCR 语言（如 `en`、`ch`）
+- `OCR_PADDLE_OCR_VERSION`：PaddleOCR 模型代际（建议 `PP-OCRv4`）
+- `OCR_PADDLE_MODEL_SOURCE`：模型源（国内建议 `bos`）
+- `OCR_PYTHON`：OCR 渲染器使用的 Python 解释器（建议指向项目 venv）
+- `OCR_MODEL_CACHE_DIR`：Paddle 模型缓存目录（建议项目内可写路径）
+- `OCR_PADDLE_DISABLE_SOURCE_CHECK=True`：跳过模型源连通性探测，加快启动
+- `OCR_PADDLE_CACHE_HOME`：PaddleX 官方模型缓存目录
+- `OCR_RENDER_TIMEOUT_SECONDS`：OCR 渲染超时秒数；超时会自动回退 tesseract，避免卡死无窗口
+- `OCR_LOG_FILE`：OCR 后端日志文件，排查问题时优先看这个文件
+- `OCR_PADDLE_WARMUP_TIMEOUT_SECONDS`：Paddle 预热下载超时（秒）
+- `OCR_DAEMON_ENABLED=true`：启用 OCR 常驻服务（推荐）
+- `OCR_DAEMON_SOCKET`：daemon unix socket 路径
+- `OCR_DAEMON_IDLE_SECONDS`：daemon 空闲多久自动退出（秒）
+- `OCR_DAEMON_START_TIMEOUT_SECONDS`：热键触发时等待 daemon 就绪的超时（秒）
+- `OCR_SCALE`：OCR 前放大倍数，通常 `2` 对小字更稳
+- `OCR_IMAGE_CACHE_DIR`：OCR 图像缓存目录（用于窗口加载）
+- `OCR_IMAGE_TTL_SECONDS`：缓存图片保留秒数，超时自动清理
+- `OCR_OVERLAY_MIN_BOX_WIDTH/HEIGHT`：过滤过小文字框，减少乱码与重叠
+- `OCR_OVERLAY_MAX_WORDS_PER_SEGMENT`：控制分段粒度，值越小越不容易跨区域串行
+- `OCR_OVERLAY_DEDUPE_OVERLAP`：重叠框去重阈值
+- `OCR_INPAINT_RADIUS`：OpenCV inpaint 半径，越大越能抹掉原文但也更容易糊
+
+首次使用 PaddleOCR 时可能会自动下载模型（体积较大），会导致第一次截图翻译明显变慢。如果网络不稳，建议先使用：
+
+```bash
+OCR_BACKEND=auto
+```
+
+这样会在 Paddle 超时/失败时自动回退到 tesseract，至少保证窗口能弹出。
+
+为了避免你遇到的“每次都慢/卡住”，建议先执行一次预热（下载并初始化 Paddle 模型）：
+
+```bash
+cd wayland-quick-translate
+./bin/quicktranslate-paddle-warmup.sh
+```
+
+预热成功后再测试 `Alt+q`，首次耗时会明显下降，且能真正验收 Paddle 效果。
+
+另外，OCR 默认会优先走常驻 daemon：模型只加载一次，后续截图响应会快很多。daemon 异常时会自动回退到旧的一次性进程，不会影响可用性。
 
 ## 配置 DeepSeek（推荐）
 
