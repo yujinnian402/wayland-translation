@@ -46,14 +46,28 @@ gnome-extensions enable quicktranslate@codex.local
 cd wayland-quick-translate
 ./setup-gnome-shortcut.sh '<Alt>z'
 ./setup-gnome-shortcut-ocr.sh '<Alt>q'
+./setup-gnome-shortcut-manual.sh '<Alt>a'
 ```
 
 触发命令脚本是：
 
 `wayland-quick-translate/bin/quicktranslate-run.sh`
 `wayland-quick-translate/bin/quicktranslate-ocr.sh`
+`wayland-quick-translate/bin/quicktranslate-manual.sh`
 
 默认会弹出可拖动窗口（支持置顶开关与复制译文），如果 GUI 启动失败才回退到系统通知。
+
+## 手动输入翻译
+
+- 快捷键：例如 `<Alt>a`
+- 交互：按快捷键 -> 弹出输入框 -> 输入英文并按 `Enter` -> 弹出翻译窗口
+
+配置命令：
+
+```bash
+cd wayland-quick-translate
+./setup-gnome-shortcut-manual.sh '<Alt>a'
+```
 
 ## 截图翻译（OCR）
 
