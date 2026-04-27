@@ -677,38 +677,64 @@ def estimate_text_color_from_original(
         bg = _median_rgb(crop)
         return _contrast_fallback_color(bg)
 
-    bg = np.median(pixels, axis=0)
-    dist = np.linalg.norm(pixels.astype(np.float32) - bg.astype(np.float32), axis=1)
-    if dist.size == 0:
-        return _contrast_fallback_color((int(bg[0]), int(bg[1]), int(bg[2])))
+    # 使用量化调色板投票机制，在文本像素稀疏时仍保留彩色文本。
+    px = pixels.astype(np.uint8)
+    q = (px // 16).astype(np.int16)
+    keys = (q[:, 0] << 8) | (q[:, 1] << 4) | q[:, 2]
 
-    dist_thr = max(16.0, float(np.percentile(dist, 70)))
-    fg = pixels[dist >= dist_thr]
+    uniq, counts = np.unique(keys, return_counts=True)
+    if len(uniq) == 0:
+        bg = _median_rgb(crop)
+        return _contrast_fallback_color(bg)
 
-    min_fg = max(10, int(0.03 * len(pixels)))
-    if len(fg) < min_fg:
-        return _contrast_fallback_color((int(bg[0]), int(bg[1]), int(bg[2])))
+    order = np.argsort(counts)[::-1]
+    uniq = uniq[order]
+    counts = counts[order]
 
-    sat = (fg.max(axis=1) - fg.min(axis=1)).astype(np.float32)
-    val = fg.max(axis=1).astype(np.float32)
-    dist_fg = np.linalg.norm(fg.astype(np.float32) - bg.astype(np.float32), axis=1)
-    score = dist_fg + sat * 0.35 + val * 0.10
-    keep_n = max(8, min(len(fg), len(fg) // 4 if len(fg) > 16 else len(fg)))
-    top_idx = np.argsort(score)[-keep_n:]
-    top = fg[top_idx]
+    bg_key = int(uniq[0])
+    bg_sel = keys == bg_key
+    if np.any(bg_sel):
+        bg_med = np.median(px[bg_sel], axis=0)
+    else:
+        bg_med = np.median(px, axis=0)
+    bg_rgb = (int(bg_med[0]), int(bg_med[1]), int(bg_med[2]))
 
-    color_med = np.median(top, axis=0)
-    text_color = (
-        int(np.clip(color_med[0], 0, 255)),
-        int(np.clip(color_med[1], 0, 255)),
-        int(np.clip(color_med[2], 0, 255)),
-    )
+    best_color: Optional[Tuple[int, int, int]] = None
+    best_score = -1.0
 
-    bg_rgb = (int(bg[0]), int(bg[1]), int(bg[2]))
-    if abs(_luminance(text_color) - _luminance(bg_rgb)) < 35:
+    top_k = min(len(uniq), 24)
+    for i in range(top_k):
+        key = int(uniq[i])
+        cnt = int(counts[i])
+        if cnt <= 1:
+            continue
+
+        sel = keys == key
+        if not np.any(sel):
+            continue
+
+        color_med = np.median(px[sel], axis=0)
+        c = (float(color_med[0]), float(color_med[1]), float(color_med[2]))
+        bg = (float(bg_med[0]), float(bg_med[1]), float(bg_med[2]))
+        dist = float(np.linalg.norm(np.array(c) - np.array(bg)))
+        if dist < 8.0:
+            continue
+
+        sat = max(c) - min(c)
+        weight = np.sqrt(float(cnt))
+        score = dist * (1.0 + 0.12 * weight) + 0.22 * sat
+
+        if score > best_score:
+            best_score = score
+            best_color = (int(c[0]), int(c[1]), int(c[2]))
+
+    if best_color is None:
         return _contrast_fallback_color(bg_rgb)
 
-    return text_color
+    if abs(_luminance(best_color) - _luminance(bg_rgb)) < 18:
+        return _contrast_fallback_color(bg_rgb)
+
+    return best_color
 
 
 def render_overlay_with_inpaint(
