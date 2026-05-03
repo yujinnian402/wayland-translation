@@ -3,7 +3,9 @@ set -euo pipefail
 
 HOTKEY="${1:-<Alt>a}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-COMMAND_PATH="$SCRIPT_DIR/bin/quicktranslate-manual.sh"
+SETUP_DESKTOP_ENTRY="$SCRIPT_DIR/setup-manual-desktop-entry.sh"
+DESKTOP_ID="quicktranslate-manual-input"
+COMMAND_PATH="gtk-launch ${DESKTOP_ID}"
 
 BASE_SCHEMA="org.gnome.settings-daemon.plugins.media-keys"
 KB_PATH="/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/quicktranslate-manual/"
@@ -22,6 +24,13 @@ if path not in current:
 print(str(current))
 PY
 )"
+
+if [[ -x "$SETUP_DESKTOP_ENTRY" ]]; then
+  "$SETUP_DESKTOP_ENTRY"
+else
+  echo "Missing executable: $SETUP_DESKTOP_ENTRY" >&2
+  exit 1
+fi
 
 gsettings set "$BASE_SCHEMA" custom-keybindings "$NEW_LIST"
 gsettings set "$KB_SCHEMA" name 'Quick Translate Manual Input'

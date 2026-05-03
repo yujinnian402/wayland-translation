@@ -61,6 +61,12 @@ cd wayland-quick-translate
 
 - 快捷键：例如 `<Alt>a`
 - 交互：按快捷键 -> 弹出输入框 -> 输入英文并按 `Enter` -> 弹出翻译窗口
+- 运行依赖：`python3-gi` + `gir1.2-gtk-3.0`
+- 输入行为：
+  - `Enter`：提交翻译
+  - `Shift+Enter`：换行
+- 输入框右下角显示字数计数（默认上限 `4000` 字符）
+- 可在 `.env` 中设置 `MANUAL_INPUT_MAX_CHARS=4000` 调整上限
 
 配置命令：
 
@@ -68,6 +74,9 @@ cd wayland-quick-translate
 cd wayland-quick-translate
 ./setup-gnome-shortcut-manual.sh '<Alt>a'
 ```
+
+该脚本会自动安装 `~/.local/share/applications/quicktranslate-manual-input.desktop`，
+并通过 `gtk-launch quicktranslate-manual-input` 触发输入窗口，以改善 Wayland 下前台激活稳定性。
 
 ## 截图翻译（OCR）
 
