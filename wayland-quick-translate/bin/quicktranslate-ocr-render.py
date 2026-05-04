@@ -627,6 +627,158 @@ def fit_font(draw: ImageDraw.ImageDraw, text: str, box_w: int, box_h: int) -> Tu
     return font, lines, lh
 
 
+def _luminance(rgb: Tuple[int, int, int]) -> float:
+    r, g, b = rgb
+    return 0.299 * r + 0.587 * g + 0.114 * b
+
+
+def _contrast_fallback_color(bg_rgb: Tuple[int, int, int]) -> Tuple[int, int, int]:
+    return (245, 245, 245) if _luminance(bg_rgb) < 120 else (25, 25, 25)
+
+
+def _median_rgb(region: np.ndarray) -> Tuple[int, int, int]:
+    if region.size == 0:
+        return (30, 30, 30)
+    med = np.median(region.reshape(-1, 3), axis=0)
+    return (int(med[0]), int(med[1]), int(med[2]))
+
+
+def estimate_text_color_from_original(
+    orig_rgb: np.ndarray,
+    box: SegmentBox,
+    width: int,
+    height: int,
+) -> Tuple[int, int, int]:
+    x0 = max(0, box.left)
+    y0 = max(0, box.top)
+    x1 = min(width, box.right)
+    y1 = min(height, box.bottom)
+    if x1 <= x0 or y1 <= y0:
+        return (25, 25, 25)
+
+    crop = orig_rgb[y0:y1, x0:x1]
+    if crop.size == 0:
+        return (25, 25, 25)
+
+    pts = np.array(box.points, dtype=np.int32)
+    if pts.shape[0] < 3:
+        bg = _median_rgb(crop)
+        return _contrast_fallback_color(bg)
+
+    pts_local = pts.copy()
+    pts_local[:, 0] -= x0
+    pts_local[:, 1] -= y0
+
+    mask = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
+    cv2.fillPoly(mask, [pts_local], 255)
+
+    pixels = crop[mask > 0]
+    if pixels.size == 0:
+        bg = _median_rgb(crop)
+        return _contrast_fallback_color(bg)
+
+    # 使用量化调色板投票机制，在文本像素稀疏时仍保留彩色文本。
+    px = pixels.astype(np.uint8)
+    q = (px // 16).astype(np.int16)
+    keys = (q[:, 0] << 8) | (q[:, 1] << 4) | q[:, 2]
+
+    uniq, counts = np.unique(keys, return_counts=True)
+    if len(uniq) == 0:
+        bg = _median_rgb(crop)
+        return _contrast_fallback_color(bg)
+
+    order = np.argsort(counts)[::-1]
+    uniq = uniq[order]
+    counts = counts[order]
+
+    bg_key = int(uniq[0])
+    bg_sel = keys == bg_key
+    if np.any(bg_sel):
+        bg_med = np.median(px[bg_sel], axis=0)
+    else:
+        bg_med = np.median(px, axis=0)
+    bg_rgb = (int(bg_med[0]), int(bg_med[1]), int(bg_med[2]))
+
+    best_color: Optional[Tuple[int, int, int]] = None
+    best_score = -1.0
+    best_chroma_color: Optional[Tuple[int, int, int]] = None
+    best_chroma_score = -1.0
+    best_chroma_count = 0
+    best_neutral_color: Optional[Tuple[int, int, int]] = None
+    best_neutral_score = -1.0
+    best_neutral_count = 0
+
+    top_k = min(len(uniq), 24)
+    for i in range(top_k):
+        key = int(uniq[i])
+        cnt = int(counts[i])
+        if cnt <= 1:
+            continue
+
+        sel = keys == key
+        if not np.any(sel):
+            continue
+
+        color_med = np.median(px[sel], axis=0)
+        c = (float(color_med[0]), float(color_med[1]), float(color_med[2]))
+        bg = (float(bg_med[0]), float(bg_med[1]), float(bg_med[2]))
+        dist = float(np.linalg.norm(np.array(c) - np.array(bg)))
+        if dist < 8.0:
+            continue
+
+        sat = max(c) - min(c)
+        val = max(c)
+        weight = np.sqrt(float(cnt))
+        score = dist * (1.0 + 0.12 * weight) + 0.28 * sat
+        # Slightly penalize near-white/near-gray candidates so colored text survives.
+        if sat < 18 and val > 150:
+            score *= 0.78
+
+        if score > best_score:
+            best_score = score
+            best_color = (int(c[0]), int(c[1]), int(c[2]))
+        if sat >= 28 and score > best_chroma_score:
+            best_chroma_score = score
+            best_chroma_count = cnt
+            best_chroma_color = (int(c[0]), int(c[1]), int(c[2]))
+        # Track neutral bright candidates to preserve original white text.
+        if sat <= 24 and val >= 170:
+            if cnt > best_neutral_count or (cnt == best_neutral_count and score > best_neutral_score):
+                best_neutral_count = cnt
+                best_neutral_score = score
+                best_neutral_color = (int(c[0]), int(c[1]), int(c[2]))
+
+    if best_color is None:
+        return _contrast_fallback_color(bg_rgb)
+
+    # White-text guard: if neutral bright foreground exists with meaningful share,
+    # keep it instead of forcing chromatic accents.
+    neutral_share = best_neutral_count / max(1, len(px))
+    if best_neutral_color is not None and neutral_share >= 0.06:
+        picked = best_neutral_color
+        if abs(_luminance(picked) - _luminance(bg_rgb)) < 14:
+            return (245, 245, 245)
+        return picked
+
+    chroma_share = best_chroma_count / max(1, len(px))
+    use_chroma = False
+    if best_chroma_color is not None:
+        # Only use colored foreground when support is strong enough.
+        if chroma_share >= 0.11 and best_chroma_count >= 10:
+            use_chroma = True
+        elif best_neutral_color is None and chroma_share >= 0.07 and best_chroma_count >= 7:
+            use_chroma = True
+        elif best_neutral_score > 0 and best_chroma_score > best_neutral_score * 1.30 and best_chroma_count >= 8:
+            use_chroma = True
+
+    picked = best_chroma_color if use_chroma and best_chroma_color is not None else best_color
+
+    if abs(_luminance(picked) - _luminance(bg_rgb)) < 18:
+        return _contrast_fallback_color(bg_rgb)
+
+    return picked
+
+
 def render_overlay_with_inpaint(
     input_image_path: str,
     boxes: List[SegmentBox],
@@ -658,10 +810,11 @@ def render_overlay_with_inpaint(
     radius = max(1, int(inpaint_radius))
     inpainted = cv2.inpaint(bgr, mask, radius, cv2.INPAINT_TELEA)
 
+    orig_rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
     pil_img = Image.fromarray(cv2.cvtColor(inpainted, cv2.COLOR_BGR2RGB))
     draw = ImageDraw.Draw(pil_img)
 
-    rgb_arr = np.array(pil_img)
+    bg_rgb_arr = np.array(pil_img)
 
     for idx, (box, translated) in enumerate(zip(boxes, translations)):
         if idx >= len(replace_mask) or not replace_mask[idx]:
@@ -681,19 +834,29 @@ def render_overlay_with_inpaint(
         box_h = max(8, y1 - y0 - 2)
         font, lines, line_h = fit_font(draw, text, box_w, box_h)
 
-        region = rgb_arr[max(0, y0):max(0, y1), max(0, x0):max(0, x1)]
-        if region.size > 0:
-            median_rgb = np.median(region.reshape(-1, 3), axis=0)
-            luminance = 0.299 * median_rgb[0] + 0.587 * median_rgb[1] + 0.114 * median_rgb[2]
-            text_color = (245, 245, 245) if luminance < 120 else (25, 25, 25)
-        else:
-            text_color = (25, 25, 25)
+        region = bg_rgb_arr[max(0, y0):max(0, y1), max(0, x0):max(0, x1)]
+        bg_rgb = _median_rgb(region)
+        text_color = estimate_text_color_from_original(
+            orig_rgb=orig_rgb,
+            box=box,
+            width=w,
+            height=h,
+        )
 
         total_h = line_h * len(lines) + max(0, len(lines) - 1)
         y = y0 + max(1, (box_h - total_h) // 2)
+        lum_gap = abs(_luminance(text_color) - _luminance(bg_rgb))
+        stroke_width = 1 if lum_gap < 70 else 0
+        stroke_color = (15, 15, 15) if _luminance(text_color) > _luminance(bg_rgb) else (245, 245, 245)
         for line in lines:
-            stroke_color = (15, 15, 15) if text_color[0] > 180 else (245, 245, 245)
-            draw.text((x0 + 1, y), line, font=font, fill=text_color, stroke_width=1, stroke_fill=stroke_color)
+            draw.text(
+                (x0 + 1, y),
+                line,
+                font=font,
+                fill=text_color,
+                stroke_width=stroke_width,
+                stroke_fill=stroke_color,
+            )
             y += line_h + 1
 
     pil_img.save(output_image_path)
