@@ -701,6 +701,12 @@ def estimate_text_color_from_original(
 
     best_color: Optional[Tuple[int, int, int]] = None
     best_score = -1.0
+    best_chroma_color: Optional[Tuple[int, int, int]] = None
+    best_chroma_score = -1.0
+    best_chroma_count = 0
+    best_neutral_color: Optional[Tuple[int, int, int]] = None
+    best_neutral_score = -1.0
+    best_neutral_count = 0
 
     top_k = min(len(uniq), 24)
     for i in range(top_k):
@@ -721,20 +727,56 @@ def estimate_text_color_from_original(
             continue
 
         sat = max(c) - min(c)
+        val = max(c)
         weight = np.sqrt(float(cnt))
-        score = dist * (1.0 + 0.12 * weight) + 0.22 * sat
+        score = dist * (1.0 + 0.12 * weight) + 0.28 * sat
+        # Slightly penalize near-white/near-gray candidates so colored text survives.
+        if sat < 18 and val > 150:
+            score *= 0.78
 
         if score > best_score:
             best_score = score
             best_color = (int(c[0]), int(c[1]), int(c[2]))
+        if sat >= 28 and score > best_chroma_score:
+            best_chroma_score = score
+            best_chroma_count = cnt
+            best_chroma_color = (int(c[0]), int(c[1]), int(c[2]))
+        # Track neutral bright candidates to preserve original white text.
+        if sat <= 24 and val >= 170:
+            if cnt > best_neutral_count or (cnt == best_neutral_count and score > best_neutral_score):
+                best_neutral_count = cnt
+                best_neutral_score = score
+                best_neutral_color = (int(c[0]), int(c[1]), int(c[2]))
 
     if best_color is None:
         return _contrast_fallback_color(bg_rgb)
 
-    if abs(_luminance(best_color) - _luminance(bg_rgb)) < 18:
+    # White-text guard: if neutral bright foreground exists with meaningful share,
+    # keep it instead of forcing chromatic accents.
+    neutral_share = best_neutral_count / max(1, len(px))
+    if best_neutral_color is not None and neutral_share >= 0.06:
+        picked = best_neutral_color
+        if abs(_luminance(picked) - _luminance(bg_rgb)) < 14:
+            return (245, 245, 245)
+        return picked
+
+    chroma_share = best_chroma_count / max(1, len(px))
+    use_chroma = False
+    if best_chroma_color is not None:
+        # Only use colored foreground when support is strong enough.
+        if chroma_share >= 0.11 and best_chroma_count >= 10:
+            use_chroma = True
+        elif best_neutral_color is None and chroma_share >= 0.07 and best_chroma_count >= 7:
+            use_chroma = True
+        elif best_neutral_score > 0 and best_chroma_score > best_neutral_score * 1.30 and best_chroma_count >= 8:
+            use_chroma = True
+
+    picked = best_chroma_color if use_chroma and best_chroma_color is not None else best_color
+
+    if abs(_luminance(picked) - _luminance(bg_rgb)) < 18:
         return _contrast_fallback_color(bg_rgb)
 
-    return best_color
+    return picked
 
 
 def render_overlay_with_inpaint(
